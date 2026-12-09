@@ -106,7 +106,7 @@ mpv-fedora-ush-handler.desktop
 - URL、Cookie、Referer 和标题无法注入额外的 shell 词元。
 - Origin、referer、cookie 字段合并为一个 `--http-header-fields` 选项。
 - 通过 `--script-opts-append=cid=...` 保留 B 站的 `cid`，使 `uosc_danmaku` 能加载对应的弹幕。
-- 自 1.3.4 起，B 站视频页用页面自带的分 P 数据（`__INITIAL_STATE__.videoData.pages`）构造 M3U 播放列表：mpv 列表显示 `P5 <分P标题>` 这样的中文标题，并从浏览器当前打开的 P 开始播放。处理器把列表写入私有临时文件（`--playlist=...`，启动后删除），用 uosc 的 `prev`/`next`/`items` 切集，`uosc_danmaku` 弹幕逐 P 自动跟随。页面数据取不到时退化为裸 BV 链接（由 `mpv.conf` 的 `ytdl-raw-options-append=yes-playlist=` 让 yt-dlp 展开）。B 站直播页仍传抓包直链。
+- 自 1.3.4 起，B 站视频页用页面自带的数据（分 P 与 UGC 合集）构造 M3U 播放列表，不再传抓包的 DASH 直链。详见[播放列表行为](#播放列表行为)。
 - `script-opts/uosc_danmaku.conf` 设置 `autoload_for_url=yes` 使 URL 播放时弹幕自动加载。该键必须写成 snake_case：`mp.options` 按字面匹配配置键，写成 `autoload-for-url` 风格会被静默忽略。
 - 站点封锁 `unsafe-eval` 时使用的回退路径同样使用 JSON 编码器。
 - 用户脚本的更新地址指向本仓库的 Fedora 分支。
@@ -171,6 +171,24 @@ busctl --user call \
 
 如果记录的第一项不是 `mpv-fedora-ush-handler.desktop`，portal 就会绕过本处理器；重新运行安装器或上面的 `SetPermission` 命令即可修复。
 
+## 播放列表行为
+
+B 站视频页发送 M3U 播放列表而非抓包的 DASH 直链，两种合集形态都支持：
+
+- 分 P 视频（`videoData.pages`），条目标题为 `P1 <分P标题>`、`P2 <分P标题>`……
+- UGC 合集（`videoData.ugc_season.sections[].episodes[]`），每集独立 BVID 一条，标题为剧集标题
+
+列表从浏览器当前打开的集开始，mpv 播放列表（uosc 的 `items` 面板）显示原始中文标题；用 uosc 的 `prev`/`next`/`items` 切集，`uosc_danmaku` 弹幕逐集跟随。
+
+浏览器发起的列表播放规则：
+
+- 同步时间（脚本设置中开启）只定位第一条到网页播放进度；处理器以一次性 IPC seek 实现，绝不作为 mpv 全局选项
+- 每个条目都从 0 开始：处理器传 `--no-resume-playback`，已看过的集不会从旧进度恢复
+- 一集播完停留在当前集（最后一帧、暂停），不会自动切到下一集。mpv 的列表推进无法从 end-file 钩子取消，因此由每次启动时生成的临时 Lua 脚本执行回滚
+- 直播页和非 B 站站点仍传抓包直链
+
+处理器把列表存入私有临时文件（`$XDG_RUNTIME_DIR/mpv-fedora/playlist-<pid>.m3u`，权限 0600），mpv 启动读取后即删除。
+
 ## 测试
 
 不启动 mpv 的空跑测试：
@@ -187,6 +205,7 @@ MPV_USH_HANDLER_CONFIG="$HOME/.config/mpv/external-player-handler.json" \
 2. 点击 External Player Fedora 的 MPV 按钮。
 3. 如浏览器弹出外部协议确认框，允许。
 4. 确认 mpv 启动，且 `uosc_danmaku` 报告弹幕数量。
+5. 对多 P 视频或 UGC 合集剧集，确认 mpv 播放列表显示中文分集标题、从打开的集开始，并遵循[播放列表行为](#播放列表行为)中的规则。
 
 mpv 预期输出包含：
 
