@@ -8,13 +8,14 @@
 
 | 项目 | 值 |
 |---|---|
-| 系统 | Fedora 44 KDE Plasma |
+| 系统 | Fedora 45 KDE Plasma |
 | 显示协议 | Wayland |
 | GPU | AMD Radeon 680M |
-| mpv | Fedora 官方包，验证版本 0.41.0 |
+| mpv | Fedora 官方包，验证版本 0.41.0-10.fc45 |
 | 音频 | PipeWire |
 | 视频输出 | `gpu-next` |
 | 硬件解码 | `vaapi-copy` |
+| yt-dlp | `~/.local/bin/yt-dlp` 官方二进制 |
 
 ## 功能
 
@@ -29,13 +30,14 @@
 - PipeWire 音频
 - yt-dlp 在线视频播放，并排除 B 站弹幕伪字幕轨
 - 可选 External Player Fedora 浏览器油猴集成和原生 `ush://` 协议处理器
+  - B 站分 P 与 UGC 合集播放列表（中文分集标题、从当前集开始、进度同步、弹幕跟集）
 
 ## 安装
 
 先安装系统依赖：
 
 ```bash
-sudo dnf install mpv mediainfo yt-dlp
+sudo dnf install mpv mediainfo
 ```
 
 可选依赖：
@@ -43,6 +45,16 @@ sudo dnf install mpv mediainfo yt-dlp
 ```bash
 sudo dnf install ffmpeg
 ```
+
+yt-dlp 使用官方独立二进制（Fedora 仓库版本滞后于 B 站/YouTube 的改动节奏，官方包审核较慢）：
+
+```bash
+mkdir -p ~/.local/bin
+curl -L -o ~/.local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
+chmod +x ~/.local/bin/yt-dlp
+```
+
+之后用 `yt-dlp -U` 自更新即可。注意：图形会话（桌面、油猴调起的 mpv）需要能访问 `~/.local/bin`，如果 PATH 不包含该目录，可在 `~/.config/environment.d/10-local-bin.conf` 写入 `PATH=$HOME/.local/bin:$PATH` 后重新登录（KDE 会话还需 `~/.config/plasma-workspace/env/` 脚本，见故障排查相关说明）。
 
 进入本项目目录并执行：
 
@@ -144,6 +156,22 @@ ytdl-raw-options-append=sub-langs=-danmaku
 ```
 
 用于避免 yt-dlp 把 B 站弹幕 XML 当作普通字幕轨。
+
+为支持 URL 播放时自动加载弹幕，`script-opts/uosc_danmaku.conf` 中启用了：
+
+```ini
+autoload_for_url=yes
+```
+
+该键名必须写成 snake_case（`mp.options` 按字面匹配，写成 `autoload-for-url` 会被静默忽略）。
+
+`mpv.conf` 中另有：
+
+```ini
+ytdl-raw-options-append=yes-playlist=
+```
+
+用于让 yt-dlp 把多 P/合集链接展开为 mpv 播放列表（External Player 集成依赖此项展示分集列表）。
 
 旧配置中的 `bilibiliAssert` 是已被 `uosc_danmaku` 取代的独立旧脚本，本项目未迁移，避免两套弹幕系统同时工作。
 
