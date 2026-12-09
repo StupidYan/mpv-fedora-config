@@ -77,12 +77,7 @@ cd integrations/external-player
 integrations/external-player/external-player-fedora.user.js
 ```
 
-详细说明见：
-
-```text
-integrations/external-player/README.md（英文）
-integrations/external-player/README.zh-CN.md（中文）
-```
+详细说明见：[中文文档](integrations/external-player/README.zh-CN.md) · [English](integrations/external-player/README.md)
 
 ## 快捷键
 
