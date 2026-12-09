@@ -106,6 +106,8 @@ mpv-fedora-ush-handler.desktop
 - URL、Cookie、Referer 和标题无法注入额外的 shell 词元。
 - Origin、referer、cookie 字段合并为一个 `--http-header-fields` 选项。
 - 通过 `--script-opts-append=cid=...` 保留 B 站的 `cid`，使 `uosc_danmaku` 能加载对应的弹幕。
+- 自 1.3.4 起，B 站视频页用页面自带的分 P 数据（`__INITIAL_STATE__.videoData.pages`）构造 M3U 播放列表：mpv 列表显示 `P5 <分P标题>` 这样的中文标题，并从浏览器当前打开的 P 开始播放。处理器把列表写入私有临时文件（`--playlist=...`，启动后删除），用 uosc 的 `prev`/`next`/`items` 切集，`uosc_danmaku` 弹幕逐 P 自动跟随。页面数据取不到时退化为裸 BV 链接（由 `mpv.conf` 的 `ytdl-raw-options-append=yes-playlist=` 让 yt-dlp 展开）。B 站直播页仍传抓包直链。
+- `script-opts/uosc_danmaku.conf` 设置 `autoload_for_url=yes` 使 URL 播放时弹幕自动加载。该键必须写成 snake_case：`mp.options` 按字面匹配配置键，写成 `autoload-for-url` 风格会被静默忽略。
 - 站点封锁 `unsafe-eval` 时使用的回退路径同样使用 JSON 编码器。
 - 用户脚本的更新地址指向本仓库的 Fedora 分支。
 

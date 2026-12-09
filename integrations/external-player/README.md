@@ -106,6 +106,8 @@ Compared with the upstream MPV player event:
 - URLs, cookies, referers, and titles cannot introduce additional shell tokens.
 - Origin, referer, and cookie fields are merged into one `--http-header-fields` option.
 - Bilibili's `cid` is retained through `--script-opts-append=cid=...`, allowing `uosc_danmaku` to load the matching danmaku.
+- Since 1.3.4, Bilibili video pages send an M3U playlist built from the page's own per-part data (`__INITIAL_STATE__.videoData.pages`): the mpv playlist shows Chinese titles such as `P5 <part title>` and starts at the part currently open in the browser. The handler writes the playlist to a private temporary file (`--playlist=...`, removed after launch) and parts are switched with uosc's `prev`/`next`/`items`; `uosc_danmaku` follows each part automatically. Without page data it falls back to the bare BV URL, which yt-dlp expands thanks to `ytdl-raw-options-append=yes-playlist=` in `mpv.conf`. Bilibili live pages still pass the scraped stream URLs.
+- `script-opts/uosc_danmaku.conf` sets `autoload_for_url=yes` so danmaku auto-loads for URL playback. The key must be written in snake_case: `mp.options` matches configuration keys literally, and a `autoload-for-url` style key is silently ignored.
 - The fallback path used when a site blocks `unsafe-eval` uses the same JSON encoder.
 - The userscript's update URLs point to this repository's Fedora fork.
 
