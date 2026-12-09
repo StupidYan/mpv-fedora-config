@@ -3,7 +3,7 @@
 // @name:zh-CN              外部播放器
 // @namespace               https://github.com/LuckyPuppy514/external-player
 // @copyright               2024, Grant LuckyPuppy514 (https://github.com/LuckyPuppy514)
-// @version                 1.3.4-fedora.1
+// @version                 1.3.5-fedora.1
 // @license                 MIT
 // @description             Play web video via external player
 // @description:zh-CN       使用外部播放器播放网页中的视频
@@ -37,7 +37,7 @@ const VIDEO_URL_REGEX_EXACT = /^https?:\/\/((?![^"^']*http)[^"^']+(\.|%2e)(mp4|m
 
 const defaultConfig = {
     global: {
-        version: '1.3.4-fedora.1',
+        version: '1.3.5-fedora.1',
         language: (navigator.language || navigator.userLanguage) === 'zh-CN' ? 'zh' : 'en',
         buttonXCoord: '0',
         buttonYCoord: '0',
@@ -378,121 +378,129 @@ class BaseParser {
             }
             media = currentMedia;
 
-            if (!player.presetEvent.syncTime) {
+            if (!player.presetEvent || !player.presetEvent.syncTime) {
                 media.time = undefined;
             }
+
+            console.log('[external-player] playEvent=' + (player.playEvent ? player.playEvent.length + 'ch' : 'EMPTY') + ' presetEvent=' + !!player.presetEvent + ' parser=' + parser.name);
+
+            const runBuiltinPlayEvent = () => {
+                if ('MPV' === player.name) {
+                    const isBiliVod = window.location.hostname.endsWith('bilibili.com') && !window.location.hostname.startsWith('live.');
+                    const headers = [
+                        media.origin ? `origin: ${media.origin}` : '',
+                        media.referer ? `referer: ${media.referer}` : '',
+                        media.cookie ? `cookie: ${media.cookie}` : '',
+                    ].filter(item => item !== '');
+                    let biliPlaylist = null;
+                    let biliBvid = null;
+                    if (isBiliVod) {
+                        try {
+                            const mm = window.location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/);
+                            if (mm) {
+                                biliBvid = mm[1];
+                                const uw = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
+                                const vd = uw.__INITIAL_STATE__ && uw.__INITIAL_STATE__.videoData;
+                                const pages = vd && vd.pages;
+                                if (pages && pages.length > 1) {
+                                    const lines = ['#EXTM3U'];
+                                    for (const pg of pages) {
+                                        const part = String(pg.part || ('P' + pg.page)).replace(/[\r\n]+/g, ' ').trim();
+                                        lines.push('#EXTINF:,' + 'P' + pg.page + ' ' + part);
+                                        lines.push('https://www.bilibili.com/video/' + biliBvid + '?p=' + pg.page);
+                                    }
+                                    biliPlaylist = lines.join('\n');
+                                }
+                            }
+                        } catch (e) { biliPlaylist = null; }
+                    }
+                    const args = [];
+                    if (biliPlaylist !== null) {
+                        args.push('--ush-playlist=' + biliPlaylist);
+                        const pm = (window.location.search.match(/[?&]p=(\d+)/) || [])[1];
+                        if (pm && parseInt(pm, 10) > 1) args.push('--playlist-start=' + (parseInt(pm, 10) - 1));
+                    } else if (isBiliVod) {
+                        args.push(biliBvid ? 'https://www.bilibili.com/video/' + biliBvid : window.location.href);
+                    } else {
+                        args.push(media.video);
+                        if (media.audio) args.push(`--audio-file=${media.audio}`);
+                        if (media.subtitle) args.push(`--sub-file=${media.subtitle}`);
+                        if (headers.length) args.push(`--http-header-fields=${headers.join(',')}`);
+                    }
+                    if (config.networkProxy) args.push(`--http-proxy=${config.networkProxy}`);
+                    if (media.ytdlp.networkProxy) args.push(`--ytdl-raw-options=proxy=[${media.ytdlp.networkProxy}]`);
+                    if (media.ytdlp.quality) args.push(`--ytdl-format=bestvideo[height<=?${media.ytdl.quality}]+bestaudio/best`);
+                    if (!isBiliVod && media.bilibili.cid) args.push(`--script-opts-append=cid=${media.bilibili.cid}`);
+                    if (!isBiliVod && media.title) args.push(`--force-media-title=${media.title}`);
+                    if (!isBiliVod && media.time) args.push(`--start=${media.time}`);
+                    if (isBiliVod) console.info('Bilibili playlist mode: ' + (biliPlaylist ? ((biliPlaylist.split('\n').length - 1) / 2) + ' entries' : 'single video URL'));
+
+                    console.info(`Opening ${player.name} with ${args.length} arguments`);
+                    window.open(`ush://${encodeURIComponent(player.name)}?${encodeURIComponent(compressArgs(args))}`, '_self');
+
+                } else if ('MPVNET' === player.name) {
+                    let args = [
+                        `"${media.video}"`,
+                        media.audio ? `--audio-file="${media.audio}"` : '',
+                        media.subtitle ? `--sub-file="${media.subtitle}"` : '',
+                        media.origin ? `--http-header-fields="origin: ${media.origin}"` : '',
+                        media.referer ? `--http-header-fields="referer: ${media.referer}"` : '',
+                        media.cookie ? `--http-header-fields="cookie: ${media.cookie}"` : '',
+                        config.networkProxy ? `--http-proxy="${config.networkProxy}"` : '',
+                        media.ytdlp.networkProxy ? `--ytdl-raw-options="proxy=[${media.ytdlp.networkProxy}]"` : '',
+                        media.ytdlp.quality ? `--ytdl-format="bestvideo[height<=?${media.ytdlp.quality}]+bestaudio/best"` : '',
+                        media.bilibili.cid ? `--script-opts="cid=${media.bilibili.cid}"` : '',
+                        media.title ? `--force-media-title="${media.title}"` : '',
+                        media.time ? `--start="${media.time}"` : '',
+                    ]
+                    args = args.filter(item => item !== '');
+                    console.log(args);
+                    window.open(`ush://${player.name}?${compress(args.join(' '))}`, '_self');
+
+                } else if ('PotPlayer' === player.name) {
+                    let args = [
+                        `"${media.video}"`,
+                        media.subtitle ? `/sub="${media.subtitle}"` : '',
+                        media.origin ? `/headers="origin: ${media.origin}"` : '',
+                        media.referer ? `/referer="${media.referer}"` : '',
+                        config.networkProxy ? `/user_agent="${config.networkProxy}"` : '',
+                        media.title ? `/title="${media.title}"` : '',
+                        media.time ? `/seek="${media.time}"` : '',
+                    ]
+                    args = args.filter(item => item !== '');
+                    console.log(args);
+                    window.open(`ush://${player.name}?${compress(args.join(' '))}`, '_self');
+
+                } else if ('IINA' === player.name) {
+                    const delimiter = '&';
+                    let args = [
+                        `url=${encodeURIComponent(media.video)}`,
+                        media.origin ? `mpv_http-header-fields=${encodeURIComponent('origin: ' + media.origin)}` : '',
+                        media.referer ? `mpv_http-header-fields=${encodeURIComponent('referer: ' + media.referer)}` : '',
+                    ]
+                    args = args.filter(item => item !== '');
+                    console.log(args);
+                    window.open(`iina://weblink?${args.join(delimiter)}`, '_self');
+                } else {
+                    showToast('播放器配置异常：缺少内置播放事件，请重装脚本');
+                }
+            };
 
             if (player.playEvent) {
                 try {
                     eval(policy.createScript(player.playEvent));
                 } catch (error) {
+                    console.error('[external-player] playEvent 执行异常:', error);
                     if (error.toString().includes('unsafe-eval')) {
-                        console.log('unsafe-eval: try to execute default play event');
-
-                        if ('MPV' === player.name) {
-                            const isBiliVod = window.location.hostname.endsWith('bilibili.com') && !window.location.hostname.startsWith('live.');
-                            const headers = [
-                                media.origin ? `origin: ${media.origin}` : '',
-                                media.referer ? `referer: ${media.referer}` : '',
-                                media.cookie ? `cookie: ${media.cookie}` : '',
-                            ].filter(item => item !== '');
-                            let biliPlaylist = null;
-                            let biliBvid = null;
-                            if (isBiliVod) {
-                                try {
-                                    const mm = window.location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/);
-                                    if (mm) {
-                                        biliBvid = mm[1];
-                                        const uw = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
-                                        const vd = uw.__INITIAL_STATE__ && uw.__INITIAL_STATE__.videoData;
-                                        const pages = vd && vd.pages;
-                                        if (pages && pages.length > 1) {
-                                            const lines = ['#EXTM3U'];
-                                            for (const pg of pages) {
-                                                const part = String(pg.part || ('P' + pg.page)).replace(/[\r\n]+/g, ' ').trim();
-                                                lines.push('#EXTINF:,' + 'P' + pg.page + ' ' + part);
-                                                lines.push('https://www.bilibili.com/video/' + biliBvid + '?p=' + pg.page);
-                                            }
-                                            biliPlaylist = lines.join('\n');
-                                        }
-                                    }
-                                } catch (e) { biliPlaylist = null; }
-                            }
-                            const args = [];
-                            if (biliPlaylist !== null) {
-                                args.push('--ush-playlist=' + biliPlaylist);
-                                const pm = (window.location.search.match(/[?&]p=(\d+)/) || [])[1];
-                                if (pm && parseInt(pm, 10) > 1) args.push('--playlist-start=' + (parseInt(pm, 10) - 1));
-                            } else if (isBiliVod) {
-                                args.push(biliBvid ? 'https://www.bilibili.com/video/' + biliBvid : window.location.href);
-                            } else {
-                                args.push(media.video);
-                                if (media.audio) args.push(`--audio-file=${media.audio}`);
-                                if (media.subtitle) args.push(`--sub-file=${media.subtitle}`);
-                                if (headers.length) args.push(`--http-header-fields=${headers.join(',')}`);
-                            }
-                            if (config.networkProxy) args.push(`--http-proxy=${config.networkProxy}`);
-                            if (media.ytdlp.networkProxy) args.push(`--ytdl-raw-options=proxy=[${media.ytdlp.networkProxy}]`);
-                            if (media.ytdlp.quality) args.push(`--ytdl-format=bestvideo[height<=?${media.ytdl.quality}]+bestaudio/best`);
-                            if (!isBiliVod && media.bilibili.cid) args.push(`--script-opts-append=cid=${media.bilibili.cid}`);
-                            if (!isBiliVod && media.title) args.push(`--force-media-title=${media.title}`);
-                            if (!isBiliVod && media.time) args.push(`--start=${media.time}`);
-                            if (isBiliVod) console.info('Bilibili playlist mode: ' + (biliPlaylist ? ((biliPlaylist.split('\n').length - 1) / 2) + ' entries' : 'single video URL'));
-
-                            console.info(`Opening ${player.name} with ${args.length} arguments`);
-                            window.open(`ush://${encodeURIComponent(player.name)}?${encodeURIComponent(compressArgs(args))}`, '_self');
-
-                        } else if ('MPVNET' === player.name) {
-                            let args = [
-                                `"${media.video}"`,
-                                media.audio ? `--audio-file="${media.audio}"` : '',
-                                media.subtitle ? `--sub-file="${media.subtitle}"` : '',
-                                media.origin ? `--http-header-fields="origin: ${media.origin}"` : '',
-                                media.referer ? `--http-header-fields="referer: ${media.referer}"` : '',
-                                media.cookie ? `--http-header-fields="cookie: ${media.cookie}"` : '',
-                                config.networkProxy ? `--http-proxy="${config.networkProxy}"` : '',
-                                media.ytdlp.networkProxy ? `--ytdl-raw-options="proxy=[${media.ytdlp.networkProxy}]"` : '',
-                                media.ytdlp.quality ? `--ytdl-format="bestvideo[height<=?${media.ytdlp.quality}]+bestaudio/best"` : '',
-                                media.bilibili.cid ? `--script-opts="cid=${media.bilibili.cid}"` : '',
-                                media.title ? `--force-media-title="${media.title}"` : '',
-                                media.time ? `--start="${media.time}"` : '',
-                            ]
-                            args = args.filter(item => item !== '');
-                            console.log(args);
-                            window.open(`ush://${player.name}?${compress(args.join(' '))}`, '_self');
-
-                        } else if ('PotPlayer' === player.name) {
-                            let args = [
-                                `"${media.video}"`,
-                                media.subtitle ? `/sub="${media.subtitle}"` : '',
-                                media.origin ? `/headers="origin: ${media.origin}"` : '',
-                                media.referer ? `/referer="${media.referer}"` : '',
-                                config.networkProxy ? `/user_agent="${config.networkProxy}"` : '',
-                                media.title ? `/title="${media.title}"` : '',
-                                media.time ? `/seek="${media.time}"` : '',
-                            ]
-                            args = args.filter(item => item !== '');
-                            console.log(args);
-                            window.open(`ush://${player.name}?${compress(args.join(' '))}`, '_self');
-
-                        } else if ('IINA' === player.name) {
-                            const delimiter = '&';
-                            let args = [
-                                `url=${encodeURIComponent(media.video)}`,
-                                media.origin ? `mpv_http-header-fields=${encodeURIComponent('origin: ' + media.origin)}` : '',
-                                media.referer ? `mpv_http-header-fields=${encodeURIComponent('referer: ' + media.referer)}` : '',
-                            ]
-                            args = args.filter(item => item !== '');
-                            console.log(args);
-                            window.open(`iina://weblink?${args.join(delimiter)}`, '_self');
-
-                        } else {
-                            throw new Error('unsafe-eval and did not find default player: ' + player.name);
-                        }
+                        console.log('unsafe-eval: 使用内置播放事件');
                     } else {
-                        throw error;
+                        console.log('playEvent 执行失败，改用内置播放事件兜底');
                     }
+                    runBuiltinPlayEvent();
                 }
+            } else {
+                console.warn('[external-player] player.playEvent 为空，使用内置播放事件兜底');
+                runBuiltinPlayEvent();
             }
 
             if (player.presetEvent.closeAuto) {
