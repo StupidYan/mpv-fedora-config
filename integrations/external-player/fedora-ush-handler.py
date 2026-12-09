@@ -30,6 +30,20 @@ MAX_ARGV_LENGTH = 256
 MAX_LOG_SIZE = 1_048_576
 PLAYLIST_PREFIX = "--ush-playlist="
 
+# Bilibili collection playback must not auto-play the next episode. mpv's
+# playlist advance cannot be cancelled from a script (stop/quit/playlist-pos
+# changes are all overridden), so after every EOF the next entry is loaded but
+# paused at 0: the user presses play to continue. --no-resume-playback is set
+# at launch so the pause always starts at 0, never at a stale watch-later
+# position.
+EOF_PAUSE_SCRIPT = """local mp = require 'mp'
+mp.register_event("end-file", function(e)
+    if e.reason == "eof" then
+        mp.set_property("pause", "yes")
+    end
+end)
+"""
+
 
 
 class HandlerError(Exception):
@@ -258,6 +272,16 @@ def extract_playlist_payload(argv: list[str]) -> tuple[str | None, list[str]]:
     return playlist_text, rest
 
 
+def write_temp_script(name: str, script_text: str) -> Path:
+    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    script_dir = runtime_dir / "mpv-fedora"
+    script_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = script_dir / f"{name}-{os.getpid()}.lua"
+    path.write_text(script_text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
 def apply_initial_seek(start_value: str, ipc_path: str, timeout: float = 6.0) -> bool:
     """Seek the first played file to the web position via mpv's IPC socket.
 
@@ -329,9 +353,16 @@ def main() -> int:
 
         playlist_text, launch_argv = extract_playlist_payload(launch_argv)
         playlist_file: Path | None = None
+        eof_script: Path | None = None
         if playlist_text is not None:
             playlist_file = write_playlist_file(playlist_text)
             launch_argv.insert(0, f"--playlist={playlist_file}")
+            # Each entry must start at 0 (episode switches must not resume a
+            # previous position) and the playlist must stop after the current
+            # episode instead of auto-advancing.
+            launch_argv.insert(0, "--no-resume-playback")
+            eof_script = write_temp_script("eof-pause", EOF_PAUSE_SCRIPT)
+            launch_argv.insert(0, f"--script={eof_script}")
 
         start_value: str | None = None
         for i, arg in enumerate(launch_argv):
@@ -386,6 +417,8 @@ def main() -> int:
             playlist_file.unlink(missing_ok=True)
         if ipc_path is not None:
             Path(ipc_path).unlink(missing_ok=True)
+        if eof_script is not None:
+            eof_script.unlink(missing_ok=True)
         if return_code is None:
             write_log(f"running pid={process.pid}")
         else:
