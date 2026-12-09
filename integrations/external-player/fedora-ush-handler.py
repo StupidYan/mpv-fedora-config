@@ -30,16 +30,38 @@ MAX_ARGV_LENGTH = 256
 MAX_LOG_SIZE = 1_048_576
 PLAYLIST_PREFIX = "--ush-playlist="
 
-# Bilibili collection playback must not auto-play the next episode. mpv's
-# playlist advance cannot be cancelled from a script (stop/quit/playlist-pos
-# changes are all overridden), so after every EOF the next entry is loaded but
-# paused at 0: the user presses play to continue. --no-resume-playback is set
-# at launch so the pause always starts at 0, never at a stale watch-later
-# position.
-EOF_PAUSE_SCRIPT = """local mp = require 'mp'
+# Bilibili collection playback must stay on the current episode when it ends:
+# no jump to the next entry, no auto-play. mpv's playlist advance cannot be
+# cancelled from an end-file hook (stop/quit/playlist-pos changes are all
+# overridden by the core), so the next entry is allowed to load and is then
+# rolled back to the episode that just ended, seeking to its last frame and
+# pausing there. --no-resume-playback is set at launch so no stale watch-later
+# position is ever applied.
+EOF_STAY_SCRIPT = """local mp = require 'mp'
+local pending = false
+local last_pos = -1
+local rollback_to = -1
 mp.register_event("end-file", function(e)
-    if e.reason == "eof" then
-        mp.set_property("pause", "yes")
+    if e.reason == "eof" and rollback_to < 0 then
+        last_pos = mp.get_property_number("playlist-pos", -1)
+        pending = true
+    end
+end)
+mp.register_event("file-loaded", function()
+    local cur = mp.get_property_number("playlist-pos", -1)
+    if pending then
+        pending = false
+        if last_pos >= 0 and cur ~= last_pos then
+            rollback_to = last_pos
+            mp.commandv("set", "playlist-pos", tostring(last_pos))
+        end
+    elseif rollback_to >= 0 and cur == rollback_to then
+        rollback_to = -1
+        local dur = mp.get_property_number("duration", 0)
+        if dur and dur > 0 then
+            mp.set_property("pause", "yes")
+            mp.commandv("seek", tostring(math.max(dur - 0.1, 0)), "absolute")
+        end
     end
 end)
 """
@@ -361,7 +383,7 @@ def main() -> int:
             # previous position) and the playlist must stop after the current
             # episode instead of auto-advancing.
             launch_argv.insert(0, "--no-resume-playback")
-            eof_script = write_temp_script("eof-pause", EOF_PAUSE_SCRIPT)
+            eof_script = write_temp_script("eof-stay", EOF_STAY_SCRIPT)
             launch_argv.insert(0, f"--script={eof_script}")
 
         start_value: str | None = None
