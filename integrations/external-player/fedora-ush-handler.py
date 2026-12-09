@@ -31,6 +31,7 @@ MAX_LOG_SIZE = 1_048_576
 PLAYLIST_PREFIX = "--ush-playlist="
 
 
+
 class HandlerError(Exception):
     """An expected user-facing handler error."""
 
@@ -257,6 +258,48 @@ def extract_playlist_payload(argv: list[str]) -> tuple[str | None, list[str]]:
     return playlist_text, rest
 
 
+def apply_initial_seek(start_value: str, ipc_path: str, timeout: float = 6.0) -> bool:
+    """Seek the first played file to the web position via mpv's IPC socket.
+
+    --start is a global option and would apply to every playlist entry, so a
+    runtime seek on the first file is used instead. The seek is retried until
+    mpv has loaded the file.
+    """
+    try:
+        seconds = float(start_value)
+    except ValueError:
+        return False
+    import socket as socket_mod
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if os.path.exists(ipc_path):
+            try:
+                client = socket_mod.socket(socket_mod.AF_UNIX, socket_mod.SOCK_STREAM)
+                client.settimeout(1.5)
+                client.connect(ipc_path)
+                try:
+                    client.recv(65536)  # mpv sends a welcome event first
+                except OSError:
+                    pass
+                client.sendall((json.dumps({"command": ["seek", seconds, "absolute"]}) + "\n").encode())
+                reply = client.recv(65536).decode(errors="replace")
+                client.close()
+                for line in reply.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        item = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if item.get("error") == "success":
+                        return True
+            except OSError:
+                pass
+        time.sleep(0.3)
+    return False
+
+
 def write_playlist_file(playlist_text: str) -> Path:
     runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
     playlist_dir = runtime_dir / "mpv-fedora"
@@ -290,6 +333,17 @@ def main() -> int:
             playlist_file = write_playlist_file(playlist_text)
             launch_argv.insert(0, f"--playlist={playlist_file}")
 
+        start_value: str | None = None
+        for i, arg in enumerate(launch_argv):
+            if arg.startswith("--start="):
+                start_value = arg[len("--start="):]
+                del launch_argv[i]
+                break
+        ipc_path: str | None = None
+        if start_value:
+            runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+            ipc_path = str(runtime_dir / "mpv-fedora" / f"start-seek-{os.getpid()}.sock")
+
         environment = build_launch_environment()
         log_path = write_log(
             f"launch app={app_name!r} executable={executable!s} "
@@ -303,6 +357,9 @@ def main() -> int:
         # with an argv list; no shell is involved. Keep mpv output in a
         # user-private state file because silent launch failures are otherwise
         # invisible when the browser discards desktop activation output.
+        if ipc_path is not None:
+            launch_argv.insert(0, f"--input-ipc-server={ipc_path}")
+
         with log_path.open("a", encoding="utf-8", newline="\n") as output_log:
             timestamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
             print(f"[{timestamp}] mpv output begin", file=output_log, flush=True)
@@ -316,6 +373,10 @@ def main() -> int:
                 start_new_session=True,
             )
 
+        if start_value is not None and ipc_path is not None:
+            seek_ok = apply_initial_seek(start_value, ipc_path)
+            write_log(f"initial seek={start_value} ok={seek_ok}")
+
         # Most invalid URLs, refused headers, and display initialization errors
         # happen immediately. Wait briefly so quick failures are captured.
         time.sleep(2)
@@ -323,6 +384,8 @@ def main() -> int:
         if playlist_file is not None:
             # mpv reads the playlist file once at startup; remove the temp copy.
             playlist_file.unlink(missing_ok=True)
+        if ipc_path is not None:
+            Path(ipc_path).unlink(missing_ok=True)
         if return_code is None:
             write_log(f"running pid={process.pid}")
         else:
