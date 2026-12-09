@@ -28,6 +28,7 @@ MAX_URI_LENGTH = 32_768
 MAX_PAYLOAD_LENGTH = 65_536
 MAX_ARGV_LENGTH = 256
 MAX_LOG_SIZE = 1_048_576
+PLAYLIST_PREFIX = "--ush-playlist="
 
 
 class HandlerError(Exception):
@@ -221,7 +222,49 @@ def build_launch_environment() -> dict[str, str]:
     environment.setdefault("XDG_RUNTIME_DIR", runtime_dir)
     environment.setdefault("WAYLAND_DISPLAY", "wayland-0")
     environment.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={runtime_dir}/bus")
+
+    # The graphical session PATH does not include ~/.local/bin until the user
+    # relogs in with an environment.d entry. yt-dlp commonly lives there, and
+    # mpv exits immediately when it cannot resolve a page URL, so prepend the
+    # directory defensively.
+    local_bin = str(Path.home() / ".local" / "bin")
+    if Path(local_bin).is_dir() and local_bin not in environment.get("PATH", "").split(":"):
+        environment["PATH"] = f"{local_bin}:{environment.get('PATH', '')}"
     return environment
+
+
+def extract_playlist_payload(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Split the userscript's --ush-playlist=<m3u text> argument from argv.
+
+    The userscript sends an M3U playlist (with Chinese per-part titles from
+    the page's own video data) inside one argv element so mpv can show a
+    readable playlist. It is converted to a temporary file at launch time.
+    """
+    playlist_text: str | None = None
+    rest: list[str] = []
+    for arg in argv:
+        if arg.startswith(PLAYLIST_PREFIX):
+            playlist_text = arg[len(PLAYLIST_PREFIX):]
+        else:
+            rest.append(arg)
+    if playlist_text is not None:
+        if not playlist_text.lstrip().startswith("#EXTM3U"):
+            raise HandlerError("Playlist payload must be M3U data")
+        if len(playlist_text) > MAX_PAYLOAD_LENGTH:
+            raise HandlerError("Playlist payload is too large")
+        if "\x00" in playlist_text:
+            raise HandlerError("Playlist payload contains a NUL character")
+    return playlist_text, rest
+
+
+def write_playlist_file(playlist_text: str) -> Path:
+    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    playlist_dir = runtime_dir / "mpv-fedora"
+    playlist_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = playlist_dir / f"playlist-{os.getpid()}.m3u"
+    path.write_text(playlist_text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
 
 
 def main() -> int:
@@ -241,10 +284,17 @@ def main() -> int:
         if app_name.casefold() == "mpv" and not any(arg.startswith("--player-operation-mode=") for arg in launch_argv):
             launch_argv.insert(0, "--player-operation-mode=pseudo-gui")
 
+        playlist_text, launch_argv = extract_playlist_payload(launch_argv)
+        playlist_file: Path | None = None
+        if playlist_text is not None:
+            playlist_file = write_playlist_file(playlist_text)
+            launch_argv.insert(0, f"--playlist={playlist_file}")
+
         environment = build_launch_environment()
         log_path = write_log(
             f"launch app={app_name!r} executable={executable!s} "
             f"payload={payload_kind} args={len(argv)} "
+            f"playlist_entries={playlist_text.count(chr(10)) // 2 if playlist_text else 0} "
             f"wayland={environment.get('WAYLAND_DISPLAY', '')!r} "
             f"runtime={environment.get('XDG_RUNTIME_DIR', '')!r}"
         )
@@ -270,6 +320,9 @@ def main() -> int:
         # happen immediately. Wait briefly so quick failures are captured.
         time.sleep(2)
         return_code = process.poll()
+        if playlist_file is not None:
+            # mpv reads the playlist file once at startup; remove the temp copy.
+            playlist_file.unlink(missing_ok=True)
         if return_code is None:
             write_log(f"running pid={process.pid}")
         else:
