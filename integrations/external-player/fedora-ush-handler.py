@@ -24,8 +24,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-MAX_URI_LENGTH = 32_768
-MAX_PAYLOAD_LENGTH = 65_536
+# Large UGC collections produce long M3U playlists: a 634-episode Bilibili
+# collection encodes to a ~40 KiB ush:// URI after gzip+Base64. The desktop
+# activation chain (Chromium -> portal -> execve argv) allows far more, so the
+# caps are raised well past the old 32 KiB to cover ~2500-episode collections.
+MAX_URI_LENGTH = 262_144
+MAX_PAYLOAD_LENGTH = 524_288
 MAX_ARGV_LENGTH = 256
 MAX_LOG_SIZE = 1_048_576
 PLAYLIST_PREFIX = "--ush-playlist="
